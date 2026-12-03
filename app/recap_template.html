@@ -71,6 +71,22 @@ header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:22px;
 .pcard .big{font:800 32px/1 var(--cond)}.pcard table{width:100%;border-collapse:collapse;margin-top:8px;font-variant-numeric:tabular-nums}
 .pcard td,.pcard th{text-align:right;padding:3px 2px;font-size:13px}.pcard th{font:500 9px var(--mono);letter-spacing:.12em;color:var(--t3)}
 .pcard td:first-child,.pcard th:first-child{text-align:left}
+.scoreboard{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:10px}
+.scoreboard .panel{background:var(--bg1);border:1px solid var(--border);border-radius:8px;padding:14px;overflow:hidden}
+.scoreboard .panel.red{border-top:3px solid var(--red)}
+.scoreboard .panel.blue{border-top:3px solid var(--blue)}
+.scoreboard .sb-head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px}
+.scoreboard .sb-name{font:700 15px var(--cond);letter-spacing:.02em;text-transform:uppercase}
+.scoreboard .sb-vp{font:800 28px var(--cond)}
+.scoreboard .sb-block{background:var(--bg2);border:1px solid var(--border2);border-radius:6px;margin:8px 0;overflow:hidden}
+.scoreboard .sb-block-title{padding:6px 10px;font:500 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--t2);display:flex;justify-content:space-between}
+.scoreboard table{width:100%;border-collapse:collapse;font-size:13px}
+.scoreboard table th,.scoreboard table td{padding:4px 8px;text-align:center;border-top:1px solid var(--border2)}
+.scoreboard table td.name{text-align:left}
+.scoreboard .sb-status{font-size:11px;color:var(--t3)}
+.scoreboard .sb-status.on{color:var(--green)}
+.scoreboard .sb-bonus{display:flex;justify-content:space-between;padding:6px 10px;font:500 12px var(--body);text-transform:uppercase}
+@media (max-width:560px){.scoreboard{grid-template-columns:1fr}}
 .chart{grid-column:1/-1}
 
 /* récit */
@@ -502,6 +518,21 @@ function secHtml(t,lastk,s){const cd=C[lastk].cards||{};const tm=((MI.turns||{})
   return `<div class="facts strip ${s==="Red"?"strip-r":"strip-b"}"><details class="secs" data-d="sec"${OPEN.sec?" open":""}><summary><span class="lab">Secondaires de ${esc(name(s))}</span><b>${(sec||[]).length} en jeu</b></summary>`+
     (sec&&sec.length?`<div>En jeu : ${sec.map(cardRef).join(" · ")}</div>`:"")+(dn&&dn.length?`<div class="mute">Retirées ce tour : ${dn.map(cardRef).join(" · ")}</div>`:"")+
     (s===me&&cd.myHand&&cd.myHand.length?`<div class="mute">En main : ${cd.myHand.map(esc).join(", ")}</div>`:"")+`</details></div>`}
+function secondaryTimeline(s){
+  // Reconstruit, à partir de MI.turns (déjà fourni par recap.py), le round de pioche et de
+  // retrait de chaque mission secondaire nommée pour le camp s. Pas de VP individuel par carte :
+  // cette donnée n'est pas capturée (seul le total secondaire du round l'est, cf. sc.rounds[].secondary).
+  const turns=MI.turns||{},order=Object.keys(turns); // ordre d'insertion = ordre chronologique (recap.py)
+  const drawn={},removed={};
+  for(const k of order){
+    const round=parseInt(k.split("|")[0],10);
+    for(const n of turns[k][lc(s)+"Secondary"]||[])if(!(n in drawn))drawn[n]=round;
+    for(const n of turns[k][lc(s)+"SecondaryDone"]||[])if(!(n in removed))removed[n]=round;
+  }
+  const names=Object.keys(drawn);
+  names.sort((a,b)=>drawn[a]-drawn[b]);
+  return names.map(n=>({name:n,roundDrawn:drawn[n],roundRemoved:removed[n]??null}));
+}
 function vsSummaryHtml(c){
   const sq={Red:new Set(),Blue:new Set()};if(c&&c.units)for(const u of c.units)if(alive(u)&&onBoard(u))sq[sideOf(u[0])].add(u[9]);
   const eqArr=(a,b)=>!!a&&!!b&&a.length===b.length&&a.every((v,idx)=>v===b[idx]);
@@ -538,15 +569,20 @@ function turnHtml(tn,t,c){const s=t.turn,o=OTHER[s||"Red"],cl=s==="Red"?"r":"b";
   if(t.round!=null&&t.seq.length)h+=`<div class="tact"><button class="tplay lnk" data-n="${tn}" title="Lit ce tour, phase par phase">▶ Revoir ce tour</button><button class="tgif lnk" data-n="${tn}" title="GIF de ce tour uniquement">GIF du tour</button></div>`;
   return h}
 function detailHtml(){const last=C[C.length-1]||{};
-  let h=`<details class="pdet" data-d="pdet"${OPEN.pdet?" open":""}><summary>Score par round</summary><div class="chart">${scoreChart()}</div><section class="summary">`;
-  for(const s of [me,OTHER[me]]){const sc=last.score&&last.score[s];const cl=s==="Red"?"r":"b";
-    h+=`<div class="pcard"><h3 class="${cl}">${esc(name(s))} <span class="faint" style="font:500 13px var(--body)">${s===me?"· moi":"· adversaire"}</span></h3><div class="big ${cl}">${(last.vp||{})[s]??"–"} <span class="faint" style="font-size:14px">VP</span></div>`;
-    {const ck=clockOf(s);if(ck)h+=`<div class="faint" style="font-size:13px;margin:2px 0 6px" title="Mesuré entre les captures de fin de tour : les pauses sont comprises">${fmtDur(ck.sum)} de jeu · ${fmtDur(ck.sum/ck.n)} par tour</div>`}
-    if(sc){h+=`<table><tr><th></th>${sc.rounds.map(r=>`<th>R${r.round}</th>`).join("")}<th>Total</th></tr>
-      <tr><td>Primaire</td>${sc.rounds.map(r=>`<td>${r.primary||"·"}</td>`).join("")}<td><b>${sc.primary}</b></td></tr>
-      <tr><td>Secondaire</td>${sc.rounds.map(r=>`<td>${r.secondary||"·"}</td>`).join("")}<td><b>${sc.secondary}</b></td></tr></table>`}
+  let h=`<details class="pdet" data-d="pdet"${OPEN.pdet?" open":""}><summary>Score par round</summary><div class="chart">${scoreChart()}</div><div class="scoreboard">`;
+  for(const s of [me,OTHER[me]]){const sc=last.score&&last.score[s];const cl=s==="Red"?"red":"blue";
+    h+=`<div class="panel ${cl}"><div class="sb-head"><span class="sb-name">${esc(name(s))}${s===me?` <span class="faint" style="text-transform:none;font-weight:400">· moi</span>`:""}</span><span class="sb-vp">${(last.vp||{})[s]??"–"} <span class="faint" style="font-size:12px;text-transform:uppercase">VP</span></span></div>`;
+    {const ck=clockOf(s);if(ck)h+=`<div class="faint" style="font-size:13px;margin:0 0 8px" title="Mesuré entre les captures de fin de tour : les pauses sont comprises">${fmtDur(ck.sum)} de jeu · ${fmtDur(ck.sum/ck.n)} par tour</div>`}
+    if(sc){
+      h+=`<div class="sb-block"><div class="sb-block-title"><span>Primaire</span><b>${sc.primary}</b></div><table><tr><th></th>${sc.rounds.map(r=>`<th>R${r.round}</th>`).join("")}</tr><tr><td class="name">VP</td>${sc.rounds.map(r=>`<td>${r.primary||"·"}</td>`).join("")}</tr></table></div>`;
+      const tl=secondaryTimeline(s);
+      h+=`<div class="sb-block"><div class="sb-block-title"><span>Secondaires</span><b>${sc.secondary}</b></div><table>`+
+        tl.map(e=>`<tr><td class="name">${cardRef(e.name)}</td><td>Piochée R${e.roundDrawn}</td><td class="${e.roundRemoved!=null?"sb-status on":"sb-status"}">${e.roundRemoved!=null?`Retirée R${e.roundRemoved}`:"En jeu"}</td></tr>`).join("")+
+        (tl.length?"":`<tr><td class="name faint">Aucune secondaire suivie</td></tr>`)+`</table></div>`;
+      if(sc.painted)h+=`<div class="sb-block sb-bonus"><span>Battle Ready Army</span><b>+${sc.painted} VP</b></div>`;
+    }
     h+=`</div>`}
-  return h+`</section></details>`}
+  return h+`</div></details>`}
 function renderPanel(){const P=$("pscroll");if(!P)return;keepFocus(P,()=>renderPanelInner(P))}
 function renderPanelInner(P){const c=C[i],tn=turnOf(i),t=TURNS[tn];
   const seg=`<div class="pseg" role="tablist" aria-label="Contenu du panneau"><button role="tab" aria-selected="${PV==="phase"}" tabindex="${PV==="phase"?0:-1}" data-pv="phase" class="${PV==="phase"?"on":""}">Récit</button><button role="tab" aria-selected="${PV==="units"}" tabindex="${PV==="units"?0:-1}" data-pv="units" class="${PV==="units"?"on":""}">Unités</button></div>`;
