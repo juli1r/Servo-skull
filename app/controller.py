@@ -603,9 +603,8 @@ class Controller:
         if not has_terrain:
             return
         fit = data.get("layoutFit")
-        # une fois le layout identifié (carte de déploiement lue dans TTS), le récap utilise toujours les
-        # dimensions EXACTES de l'Event Companion pour ces décors, quelle que soit la position réelle sur
-        # la table — donc rien à signaler dans ce cas, même si le recouvrement mesuré est faible.
+        # layout identifié : le récap utilise les dimensions EXACTES de l'Event Companion, rien à signaler.
+        # Sinon (table non reconnue, ou qui ne ressemble pas au layout annoncé par le jeu) : on prévient.
         if fit is None:
             self.emit("layout_warn", {"text": "Table non reconnue parmi les 45 layouts officiels de l'Event Companion "
                                                "— plan approximatif dans le récap, pas les dimensions officielles."})

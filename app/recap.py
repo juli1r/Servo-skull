@@ -245,36 +245,59 @@ def _head_pair(head: str):
     return frozenset(found * 2) if len(found) == 1 else frozenset(found)
 
 
-def fit_layout(terrain: list, hint: dict | None = None):
-    """Identifie le layout officiel (45 du Event Companion) de la table : pour chaque layout et chaque orientation,
-    écart de chaque empreinte TTS à l'empreinte officielle la plus proche (plafonné à 6″). Accepté seulement si
-    l'écart moyen est faible ET le layout est nettement meilleur que tous les autres."""
-    foot = [t for t in terrain if len(t) > 6 and t[6]]
-    if len(foot) < 8:
-        return None
+# écart moyen (pouces) au-delà duquel la table n'est pas le layout annoncé par le jeu. Relevé sur des
+# parties réelles : bon layout <= 1,6", autre layout de la même paire >= 2,1".
+_MAX_MEAN_ANNOUNCED = 1.8
+
+
+def _rank(pool: list, foot: list) -> list:
+    """Classe les layouts de `pool` (et leurs 4 orientations) par écart aux socles de la table."""
     cands = []
-    pool = _layouts()
-    if hint:  # identité connue : on ne cherche que parmi les layouts de cette paire (et cette lettre)
-        sel = [l for l in pool if (not hint.get("pair") or _head_pair(l.get("head", "")) == hint["pair"])
-               and (not hint.get("letter") or l["layout"] == hint["letter"])]
-        pool = sel or pool
-        known = bool(sel) and (len(sel) == 1)
-    else:
-        known = False
     for l in pool:
         for sg in ((1, 1), (-1, -1), (1, -1), (-1, 1)):
             cs = [_pdf_world(f["bbox"][0] + f["bbox"][2] / 2, f["bbox"][1] + f["bbox"][3] / 2, sg) for f in l["footprints"]]
             ds = [min(math.hypot(t[0] - x, t[1] - z) for x, z in cs) for t in foot]
             cands.append((sum(min(d, 6.0) for d in ds), l, sg, ds))
     cands.sort(key=lambda a: a[0])
+    return cands
+
+
+def fit_layout(terrain: list, hint: dict | None = None):
+    """Identifie le layout officiel (45 du Event Companion) de la table : pour chaque layout et chaque orientation,
+    écart de chaque empreinte TTS à l'empreinte officielle la plus proche (plafonné à 6″).
+    Quand le jeu annonce l'identité (paire de dispositions, lettre), on cherche d'abord ce layout-là, puis les
+    autres lettres de la paire si la table ne lui ressemble pas ; si rien ne colle, `mismatch` est vrai.
+    Sans annonce : accepté seulement si l'écart moyen est faible ET le layout nettement meilleur que les autres."""
+    foot = [t for t in terrain if len(t) > 6 and t[6]]
+    if len(foot) < 8:
+        return None
+    layouts = _layouts()
+    pools = []
+    if hint:
+        pair, letter = hint.get("pair"), hint.get("letter")
+        same_pair = [l for l in layouts if not pair or _head_pair(l.get("head", "")) == pair]
+        pools = [[l for l in same_pair if not letter or l["layout"] == letter]]
+        if pair and letter:
+            pools.append(same_pair)
+        pools = [p for p in pools if p]
+    announced = bool(pools)
+    first = None
+    for pool in pools or [layouts]:
+        cands = _rank(pool, foot)
+        first = first or cands
+        if not announced or sum(cands[0][3]) / len(foot) <= _MAX_MEAN_ANNOUNCED:
+            break
+    else:
+        cands = first  # aucun ne colle : on rapporte le plus proche de ce qui était annoncé
     sc, l, sg, ds = cands[0]
     other = next((c for c in cands[1:] if c[1]["page"] != l["page"]), None)
     mean = sum(ds) / len(ds)
-    if not known and (mean > 3.0 or (other and sc > 0.75 * other[0])):
+    known = announced and mean <= _MAX_MEAN_ANNOUNCED
+    if not announced and (mean > 3.0 or (other and sc > 0.75 * other[0])):
         return None
     return {"page": l["page"], "layout": l["layout"], "n": sum(1 for d in ds if d <= 3.0), "of": len(foot), "sg": sg,
             "mean": round(mean, 2), "max": round(max(ds), 2), "head": l.get("head", ""), "l": l, "known": known,
-            "far": sum(1 for d in ds if d > 2.0)}
+            "mismatch": announced and not known, "far": sum(1 for d in ds if d > 2.0)}
 
 
 def _pt_in(x: float, z: float, poly: list) -> bool:
@@ -350,8 +373,9 @@ def _official(terrain: list, cache: dict) -> None:
         if fit:  # contrôle de forme : les décors TTS doivent vraiment recouvrir les contours du PDF
             ov = overlap([t for t in terrain if len(t) > 6 and t[6]], fit)
             fit["overlap"], fit["ov_min"] = sum(ov) / len(ov), min(ov)
-            # identité lue dans le jeu : on ne rejette pas (rectangles TTS vs contours en L/trapèze : jamais 100 %)
-            fit["ok"] = fit.get("known") or (fit["overlap"] >= 0.6 and fit["ov_min"] >= 0.25)
+            # identité lue dans le jeu et confirmée par les positions : le recouvrement n'est pas exigé
+            # (rectangles TTS vs contours en L/trapèze : jamais 100 %)
+            fit["ok"] = fit["known"] or (not fit["mismatch"] and fit["overlap"] >= 0.6 and fit["ov_min"] >= 0.25)
         memo[key] = fit
     fit = memo[key]
     if fit and not fit["ok"]:  # trop différent : pas d'identification fiable, on le signale
